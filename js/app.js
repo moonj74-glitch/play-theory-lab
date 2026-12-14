@@ -79,7 +79,7 @@
   function saveSoon() { if (!saveTimer) saveTimer = setTimeout(saveNow, 400); }
   doc.addEventListener('visibilitychange', function () {
     if (doc.visibilityState !== 'hidden') return;
-    if (TL.Transport && TL.Transport.stopAll) TL.Transport.stopAll(); // loops stutter in a background tab
+    if (TL.Transport && TL.Transport.stopAll) TL.Transport.stopAll('hidden'); // loops stutter in a background tab
     if (saveTimer) saveNow();
   });
   root.addEventListener('pagehide', function () { if (saveTimer) saveNow(); });
@@ -95,6 +95,7 @@
     if (rewardSink && doc.body.contains(rewardSink)) {
       rewardSink.appendChild(h('li', {}, h('span', { class: 'reward-icon', 'aria-hidden': 'true' }, icon), h('span', {}, text)));
       rewardSink.parentNode.hidden = false;
+      ui.announce(text); // added after the window opened, so screen readers would not hear it otherwise
       return;
     }
     ui.toast(text, { icon: icon, kind: 'gold', ms: ms });
@@ -123,6 +124,7 @@
   }
 
   var currentFrame = null;
+  var lastLab = null; // lab of the challenge finished last in this visit (not saved)
   var completing = null; // challenge id whose completion screen is about to show
   // Open views listen for setting changes so Settings can apply them live, without
   // re-mounting (and restarting) a challenge. The list is cleared on every route.
@@ -172,6 +174,7 @@
     },
     complete: function (id) {
       var rec = ensureRecord(id);
+      lastLab = C.get(id).lab; // Continue on the hub stays in this lab for the rest of the visit
       var prev = P.totalStars(state);
       var first = !rec.done;
       rec.done = true; rec.plays++;
@@ -226,7 +229,7 @@
   audio.onChange(updateTopbar);
 
   // ---------------------------------------------------------------- views
-  var view = null; var cleanups = [];
+  var view = null; var cleanups = []; var quietRoute = false;
   function runCleanups() {
     cleanups.forEach(function (fn) { try { fn(); } catch (e) { if (root.console) console.error(e); } });
     cleanups = []; currentFrame = null; settingListeners = [];
@@ -239,7 +242,7 @@
     var hash = root.location.hash || '#hub';
     var parts = hash.replace(/^#\/?/, '').split(/[\/-]/);
     ui.clear(view);
-    view.scrollTop = 0; try { root.scrollTo(0, 0); } catch (e) { /* ignore */ }
+    if (!quietRoute) { view.scrollTop = 0; try { root.scrollTo(0, 0); } catch (e) { /* ignore */ } }
     try {
       if (parts[0] === 'lab' && C.LABS[parts[1]]) renderLab(parts[1]);
       else if (parts[0] === 'play' && C.get(parts[1])) renderChallenge(parts[1]);
@@ -253,7 +256,30 @@
     }
     updateTopbar();
     var heading = view.querySelector('h1, h2');
-    if (heading) { heading.setAttribute('tabindex', '-1'); try { heading.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    if (heading && !quietRoute) { heading.setAttribute('tabindex', '-1'); try { heading.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+  }
+  /** What the menu screens show: when it changes after another tab saves, they are redrawn. */
+  function progressSignature() {
+    return [P.totalStars(state), P.doneCount(state), Object.keys(state.achievements).length,
+      state.daily.lastDate, state.daily.streak, state.stats.chordsFound.length].join('|');
+  }
+  /** Redraws a menu screen (hub, lab list, notebook, trophies) in place after a cross-tab merge.
+   *  A challenge, the Sandbox or the Daily Experiment is never re-mounted mid-round, and an open
+   *  window is left alone. Scroll position and keyboard focus stay where they were. */
+  function refreshQuietly() {
+    if (/^#\/?(play|sandbox|daily)/.test(root.location.hash) || ui.modalOpen()) return;
+    var y = root.pageYOffset || 0;
+    var a = doc.activeElement; var mark = null;
+    if (a && a !== view && view.contains(a)) {
+      ['href', 'data-term', 'data-challenge', 'id'].some(function (k) { var v = a.getAttribute(k); if (v) mark = [k, v]; return !!v; });
+    }
+    quietRoute = true;
+    try { route(); } finally { quietRoute = false; }
+    try { root.scrollTo(0, y); } catch (e) { /* ignore */ }
+    if (mark) {
+      var same = Array.prototype.filter.call(view.querySelectorAll('[' + mark[0] + ']'), function (el) { return el.getAttribute(mark[0]) === mark[1]; })[0];
+      if (same) { try { same.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    }
   }
   function showError(err) {
     if (root.console) console.error(err);
@@ -274,7 +300,7 @@
   // ---- hub
   function renderHub() {
     var stars = P.totalStars(state); var rank = P.rankFor(stars);
-    var sugg = P.nextSuggestion(state);
+    var sugg = P.nextSuggestion(state, lastLab);
     var doneAll = P.doneCount(state);
     var msg;
     if (!state.seenIntro) {
@@ -638,6 +664,7 @@
     var tb = doc.getElementById('toasts'); if (tb) ui.clear(tb); // the completion screen takes over
     ui.modal({ title: c.id + ' complete: ' + c.title, art: art.character(HOSTS[c.lab], 'cheer'), body: body, actions: actions, cls: 'complete',
       onClose: function () { if (rewardSink === rewards) rewardSink = null; } });
+    ui.announce(n + ' of 3 stars.' + (first && next ? ' Unlocked: ' + next.id + ' ' + next.title + '.' : ''));
   }
 
   // ---------------------------------------------------------------- settings & help
@@ -847,7 +874,9 @@
           action: store.corruptText() ? { label: 'Save the unreadable copy', onClick: saveCorruptCopy } : null });
         if (!store.isPersistent()) ui.toast('This browser is blocking local storage. Progress will last until you close the page.', { icon: '⚠', ms: 6000 });
       };
-      if (!withSound) { if (!state.settings.visual) { state.settings.visual = true; saveSoon(); } finish(); return; }
+      // A quiet start lasts for this visit only. The Ear Lab already shows pictures while sound is off,
+      // so the saved visual-mode setting stays the player's own choice and unmuting brings sound back.
+      if (!withSound) { finish(); return; }
       audio.unlock().then(function (ok) {
         updateTopbar();
         if (ok) audio.sfx('power');
@@ -883,9 +912,11 @@
       if (e.key !== S.KEY || blockSave()) return;
       var stored = store.peek();
       if (!stored) return;
+      var before = progressSignature();
       S.mergeInto(state, stored); // keep this tab's settings and Sandbox
       rewardedStars = Math.max(rewardedStars, P.totalStars(state));
       updateTopbar();
+      if (progressSignature() !== before) refreshQuietly();
     });
     // Any gesture revives audio that iOS or the browser suspended (calls, backgrounding).
     ['pointerdown', 'touchend', 'keydown'].forEach(function (ev) {

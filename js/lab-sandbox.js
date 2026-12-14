@@ -75,7 +75,7 @@
         onStep: function (step, time) { C.GRID_ROWS.forEach(function (row) { if (grid.pattern[row.id][step]) audio.drum(row.id, { time: time, kit: sb.kit }); }); },
         onVisual: function (step) { grid.setPlayhead(step); if (step % 2 === 0) ctx.beat(); },
         onLoop: function () { game.stat('sandboxLoops', 1); },
-        onStop: function () { grid.setPlayhead(-1); playBtn.textContent = '▶ Play'; ctx.setPlaying(false); updateFloat(); }
+        onStop: function (reason) { grid.setPlayhead(-1); playBtn.textContent = '▶ Play'; ctx.setPlaying(false); updateFloat(); if (reason === 'hidden') pausedAway = true; }
       });
       playBtn.textContent = '■ Stop'; ctx.setPlaying(true); updateFloat();
     }
@@ -199,7 +199,19 @@
       io = new IntersectionObserver(function (entries) { playVisible = entries[0].isIntersecting; updateFloat(); });
       io.observe(playBtn);
     }
-    ctx.onCleanup(function () { transport.stop(); timeline.stop(); save(); if (io) io.disconnect(); if (floatBtn.parentNode) floatBtn.parentNode.removeChild(floatBtn); });
+    // The beat stops while the tab is hidden (background timers stutter). On return, say so and offer Resume.
+    var pausedAway = false; var alive = true;
+    function onVisible() {
+      if (root.document.visibilityState === 'hidden' || !pausedAway) return;
+      pausedAway = false;
+      ui.toast('Your beat paused while you were away.', { icon: '\u23F8', ms: 7000, action: { label: 'Resume', onClick: function (e) {
+        var t = e && e.currentTarget && e.currentTarget.closest ? e.currentTarget.closest('.toast') : null;
+        if (t && t.parentNode) t.parentNode.removeChild(t);
+        if (alive && !transport.playing) togglePlay();
+      } } });
+    }
+    root.document.addEventListener('visibilitychange', onVisible);
+    ctx.onCleanup(function () { alive = false; root.document.removeEventListener('visibilitychange', onVisible); transport.stop(); timeline.stop(); save(); if (io) io.disconnect(); if (floatBtn.parentNode) floatBtn.parentNode.removeChild(floatBtn); });
     ctx.guide.say('Free experiment time: no goals, no wrong answers. Loop a beat, then play over it on the keyboard. Every change is instant.', 'cheer');
     ctx.debug = { grid: grid, transport: transport, kb: kb, builder: builder };
   }

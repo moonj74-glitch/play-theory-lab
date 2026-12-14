@@ -35,9 +35,16 @@
     var prev = C.byLab(c.lab)[c.n - 2];
     return record(state, prev.id).done;
   }
-  /** First unfinished, unlocked challenge — used for the hub's "Continue" button. */
-  function nextSuggestion(state) {
+  /** First unfinished, unlocked challenge — used for the hub's "Continue" button.
+   *  With `preferLab` (the lab of the challenge finished last), the next unfinished challenge in
+   *  that lab comes first, so Continue keeps the player where they were. Otherwise, or once that
+   *  lab is finished, it rotates across the labs as before. */
+  function nextSuggestion(state, preferLab) {
     var labs = LAB_IDS;
+    if (preferLab && labs.indexOf(preferLab) >= 0) {
+      var own = C.byLab(preferLab).filter(function (c) { return !record(state, c.id).done && isUnlocked(state, c.id); })[0];
+      if (own) return own;
+    }
     for (var round = 1; round <= C.LIST.length; round++) {
       for (var i = 0; i < labs.length; i++) {
         var c = C.byLab(labs[i])[round - 1];

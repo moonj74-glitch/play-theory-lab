@@ -277,7 +277,17 @@
       }
     }
     root.document.addEventListener('keydown', onKey);
-    ctx.onCleanup(function () { root.document.removeEventListener('keydown', onKey); timeline.stop(); });
+    // A hidden tab pauses the visuals but not the clicks, so a run would be judged with no taps.
+    // Hiding the tab cancels the listen or run instead; Go starts it again from the count-in.
+    function onHide() {
+      if (root.document.visibilityState !== 'hidden' || phase === 'idle') return;
+      timeline.stop();
+      phase = 'idle'; taps = []; countEl.textContent = ''; ctx.setPlaying(false);
+      renderStrip(null);
+      ctx.guide.say('Paused while you were away. Press Go to restart the run, or Listen to hear it again.', 'think');
+    }
+    root.document.addEventListener('visibilitychange', onHide);
+    ctx.onCleanup(function () { root.document.removeEventListener('keydown', onKey); root.document.removeEventListener('visibilitychange', onHide); timeline.stop(); });
     ctx.stage.appendChild(h('div', { class: 'panel' },
       task,
       h('div', { class: 'transport' }, listenBtn, goBtn, tempo.el, nextBtn),

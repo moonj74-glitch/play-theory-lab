@@ -34,10 +34,17 @@
     return !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
+  // Screen-reader announcements. Messages sent close together are read as one, so none is lost.
+  var pendingAnnounce = []; var announceTimer = null;
   function announce(text) {
-    var live = doc.getElementById('live'); if (!live) return;
+    // Inside an open window, use that window's own live region: screen readers may skip
+    // page content outside a modal dialog.
+    var top = openModals.length ? openModals[openModals.length - 1].el.querySelector('.modal-live') : null;
+    var live = top || doc.getElementById('live'); if (!live || !text) return;
+    pendingAnnounce.push(String(text));
+    if (announceTimer) return;
     live.textContent = '';
-    setTimeout(function () { live.textContent = text; }, 30);
+    announceTimer = setTimeout(function () { announceTimer = null; live.textContent = pendingAnnounce.join(' '); pendingAnnounce = []; }, 60);
   }
 
   function toast(text, opts) {
@@ -76,7 +83,8 @@
       o.art ? h('div', { class: 'modal-art', html: o.art }) : null,
       h('h2', { id: titleId, class: 'modal-title' }, o.title),
       h('div', { class: 'modal-body' }, typeof o.body === 'string' ? h('p', {}, o.body) : o.body),
-      actions.length ? h('div', { class: 'modal-actions' }, actions) : null);
+      actions.length ? h('div', { class: 'modal-actions' }, actions) : null,
+      h('div', { class: 'sr-only modal-live', 'aria-live': 'polite' }));
     var wrap = h('div', { class: 'modal-wrap' }, h('div', { class: 'modal-scrim', onclick: function () { if (o.dismissible !== false) close('scrim'); } }), dialog);
     function onKey(e) {
       if (openModals[openModals.length - 1] !== api) return;

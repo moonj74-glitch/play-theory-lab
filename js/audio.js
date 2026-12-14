@@ -358,7 +358,7 @@
   }
   /** Stops every looping transport (used when the tab is hidden: background timers are
    *  throttled, so a loop would stutter and reset instead of keeping time). */
-  Transport.stopAll = function () { running.slice().forEach(function (t) { t.stop(); }); };
+  Transport.stopAll = function (reason) { running.slice().forEach(function (t) { t.stop(reason); }); };
   Transport.prototype.start = function (opts) {
     this.stop();
     this.opts = opts; this.playing = true; this.step = 0; this.loops = 0;
@@ -401,14 +401,15 @@
       if (!this.playing) return;
     }
   };
-  Transport.prototype.stop = function () {
+  /** `reason` (for example 'hidden') is passed on to the loop's onStop handler. */
+  Transport.prototype.stop = function (reason) {
     var was = this.playing;
     this.playing = false;
     var ri = running.indexOf(this); if (ri >= 0) running.splice(ri, 1);
     if (this.timer) clearInterval(this.timer);
     if (this.raf) cancelAnimationFrame(this.raf);
     this.timer = null; this.raf = null; this.queue = [];
-    if (was && this.opts && this.opts.onStop) { try { this.opts.onStop(); } catch (e) { /* ignore */ } }
+    if (was && this.opts && this.opts.onStop) { try { this.opts.onStop(reason); } catch (e) { /* ignore */ } }
   };
 
   // ---------------------------------------------------------------- Timeline
