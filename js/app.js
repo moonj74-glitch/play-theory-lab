@@ -45,7 +45,14 @@
     if (blockSave()) return;
     var stored = store.peek();
     if (stored) S.mergeInto(state, stored);
-    if (!store.save(state)) blockSave();
+    if (!store.save(state) && !blockSave()) warnVolatile();
+  }
+  // If the browser stops accepting saves mid-session (storage full or blocked), say so once.
+  var warnedVolatile = false;
+  function warnVolatile() {
+    if (warnedVolatile || store.isPersistent()) return;
+    warnedVolatile = true;
+    ui.toast('Saving stopped working in this browser. Use Settings > Save backup file now so you do not lose progress.', { icon: '⚠', ms: 9000 });
   }
   function replaceProgress(next) {
     if (blockSave()) return false;
@@ -61,7 +68,11 @@
     return true;
   }
   function saveSoon() { if (!saveTimer) saveTimer = setTimeout(saveNow, 400); }
-  doc.addEventListener('visibilitychange', function () { if (doc.visibilityState === 'hidden' && saveTimer) saveNow(); });
+  doc.addEventListener('visibilitychange', function () {
+    if (doc.visibilityState !== 'hidden') return;
+    if (TL.Transport && TL.Transport.stopAll) TL.Transport.stopAll(); // loops stutter in a background tab
+    if (saveTimer) saveNow();
+  });
   root.addEventListener('pagehide', function () { if (saveTimer) saveNow(); });
 
   function ensureRecord(id) {
@@ -104,10 +115,18 @@
 
   var currentFrame = null;
   var completing = null; // challenge id whose completion screen is about to show
+  // Open views listen for setting changes so Settings can apply them live, without
+  // re-mounting (and restarting) a challenge. The list is cleared on every route.
+  var settingListeners = [];
+  function notifySetting(k, v) {
+    settingListeners.slice().forEach(function (fn) { try { fn(k, v); } catch (e) { if (root.console) console.error(e); } });
+  }
   var game = {
     state: function () { return state; },
     settings: function () { return state.settings; },
-    setSetting: function (k, v) { state.settings[k] = v; saveSoon(); },
+    setSetting: function (k, v) { state.settings[k] = v; saveSoon(); notifySetting(k, v); },
+    onSetting: function (fn) { settingListeners.push(fn); },
+    isMuted: function () { return muted; },
     saveSoon: saveSoon,
     notePlayed: function (where) {
       state.stats.notesPlayed++;
@@ -184,7 +203,7 @@
   function toggleSound() {
     if (!audio.canPlay()) {
       audio.unlock().then(function (ok) {
-        muted = false; audio.setVolume(state.settings.volume); updateTopbar();
+        muted = false; audio.setVolume(state.settings.volume); updateTopbar(); notifySetting('muted', false);
         ui.toast(ok ? 'Sound is on.' : 'Sound could not start. Check your volume and silent switch, then try again.', { icon: ok ? '🔊' : '⚠' });
         if (ok) audio.sfx('power');
       });
@@ -193,6 +212,7 @@
     muted = !muted;
     audio.setVolume(muted ? 0 : state.settings.volume);
     updateTopbar();
+    notifySetting('muted', muted);
   }
   audio.onChange(updateTopbar);
 
@@ -200,7 +220,7 @@
   var view = null; var cleanups = [];
   function runCleanups() {
     cleanups.forEach(function (fn) { try { fn(); } catch (e) { if (root.console) console.error(e); } });
-    cleanups = []; currentFrame = null;
+    cleanups = []; currentFrame = null; settingListeners = [];
     audio.cancelAll();
   }
   function go(hash) { if (root.location.hash === hash) route(); else root.location.hash = hash; }
@@ -338,7 +358,7 @@
         h('span', { class: 'ch-body' }, h('strong', { class: 'ch-title' }, 'Free experiment'), h('span', { class: 'ch-tag' }, 'Open the Sandbox: the beat grid and keyboard with no goals.')),
         h('span', { class: 'ch-side' }, h('span', { class: 'ch-state' }, 'Open'))));
     } else {
-      view.appendChild(h('p', { class: 'hint center' }, 'No sound available? Every Ear Lab puzzle has a visual mode that shows a picture of the sound.'));
+      view.appendChild(h('p', { class: 'hint center on-dark' }, 'No sound available? Every Ear Lab puzzle has a visual mode that shows a picture of the sound.'));
     }
   }
   function labGreeting(lab) {
@@ -438,17 +458,20 @@
 
   function renderDaily() {
     var key = P.dateKey();
+    var practice = state.daily.lastDate === key; // today's run is already scored
     var guide = new ui.Guide('echo', 'excited', '');
     view.appendChild(h('section', { class: 'lab-head lab-ear' },
       h('a', { class: 'back', href: '#hub' }, '\u2190 Lab hub'),
       h('h1', { class: 'lab-title' }, h('span', { 'aria-hidden': 'true' }, '\uD83D\uDCC5 '), 'Daily Experiment'),
-      h('p', { class: 'lab-blurb' }, 'Six mixed puzzles from across the labs. Everyone gets the same set today; tomorrow brings a new one.'),
+      h('p', { class: 'lab-blurb' }, practice
+        ? 'Practice run: six fresh mixed puzzles. Today’s score (' + state.daily.lastScore + ' of 6) is already saved and will not change.'
+        : 'Six mixed puzzles from across the labs. Everyone gets the same set today; tomorrow brings a new one.'),
       guide.el));
     var stage = h('div', { class: 'stage' });
     view.appendChild(stage);
     var ctx = frameContext('daily', stage, guide, guide.el);
     ctx.challenge = null;
-    TL.labs.ear.mountDaily(ctx, key);
+    TL.labs.ear.mountDaily(ctx, key, practice);
     TL.current = ctx;
   }
 
@@ -641,7 +664,8 @@
           h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'backup-save', onclick: saveBackupFile }, '\u2B07 Save backup file'),
           h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'backup-copy', onclick: copyBackupCode }, 'Copy backup code'),
           h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'backup-restore', onclick: function () { setTimeout(openRestore, 50); } }, 'Restore\u2026'),
-          store.kept() ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'backup-undo', onclick: function () { setTimeout(undoRestore, 50); } }, 'Undo last restore or reset') : null)),
+          store.kept() ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'backup-undo', onclick: function () { setTimeout(undoRestore, 50); } }, 'Undo last restore or reset') : null,
+          store.corruptText() ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'backup-corrupt', onclick: saveCorruptCopy }, 'Save the unreadable copy') : null)),
       h('p', { class: 'muted small' }, 'A backup holds your stars, achievements, notebook pages, settings and Sandbox groove. Keep the file somewhere safe, or paste the code into a note. Restoring on another device or browser brings your progress with you.'),
       h('p', { class: 'muted small' }, 'No sound on iPhone? Turn the volume up and check the silent switch. Sound starts after your first tap.'),
       h('p', { class: 'muted small' }, 'Progress saves on this device only' + (store.isPersistent() ? '.' : '. This browser is blocking storage, so progress will reset when you close the page.') + ' No account, no tracking, no internet needed after loading.'),
@@ -650,7 +674,9 @@
       title: 'Settings', body: body, cls: 'settings-modal',
       actions: [
         { label: 'Reset progress…', danger: true, id: 'reset-progress', close: true, onClick: function () { setTimeout(confirmReset, 50); } },
-        { label: 'Done', primary: true, id: 'settings-done', onClick: function () { route(); } }
+        // Settings apply live. Re-mounting an open challenge, the Sandbox or the Daily Experiment
+        // would restart it and lose the round, so only other screens are refreshed.
+        { label: 'Done', primary: true, id: 'settings-done', onClick: function () { if (!/^#\/?(play|sandbox|daily)/.test(root.location.hash)) route(); } }
       ]
     });
   }
@@ -659,15 +685,30 @@
     return P.totalStars(st) + ' \u2605, ' + P.doneCount(st) + ' of ' + C.LIST.length + ' challenges, ' + Object.keys(st.achievements).length + ' achievements';
   }
   function backupText() { saveNow(); return store.newerSaveText() || S.exportBackup(state); }
+  function downloadText(text, name) {
+    var blob = new Blob([text], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = h('a', { href: url, download: name });
+    doc.body.appendChild(a); a.click(); doc.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
   function saveBackupFile() {
     try {
-      var blob = new Blob([backupText()], { type: 'application/json' });
-      var url = URL.createObjectURL(blob);
-      var a = h('a', { href: url, download: 'theory-lab-backup-' + P.dateKey() + '.json' });
-      doc.body.appendChild(a); a.click(); doc.body.removeChild(a);
-      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      downloadText(backupText(), 'theory-lab-backup-' + P.dateKey() + '.json');
       ui.toast('Backup file created. If nothing downloaded, use Copy backup code instead.', { icon: '\u2B07', ms: 5000 });
     } catch (e) { showBackupCode(); }
+  }
+  /** Downloads the raw text of a save that could not be read, so it is never lost for good. */
+  function saveCorruptCopy() {
+    var text = store.corruptText();
+    if (!text) { ui.toast('There is no unreadable save to keep.', { icon: '\u2139' }); return; }
+    try {
+      downloadText(text, 'theory-lab-unreadable-save-' + P.dateKey() + '.json');
+      ui.toast('Unreadable save copied to a file. Keep it; it may still be recoverable.', { icon: '\u2B07', ms: 6000 });
+    } catch (e) {
+      var ta = h('textarea', { class: 'backup-text', readonly: true, 'aria-label': 'Unreadable save text', rows: 6 }); ta.value = text;
+      ui.modal({ title: 'Unreadable save', body: h('div', {}, h('p', {}, 'Select all of this text and copy it somewhere safe.'), ta), actions: [{ label: 'Done', primary: true }] });
+    }
   }
   function copyBackupCode() {
     var text = backupText();
@@ -779,7 +820,8 @@
         setTimeout(function () { splash.hidden = true; }, 450);
         route();
         if (loadStatus === 'future') blockNewerSave();
-        if (loadStatus === 'corrupt') ui.toast('Your saved progress could not be read, so the lab started fresh.', { icon: '⚠', ms: 6000 });
+        if (loadStatus === 'corrupt') ui.toast('Your saved progress could not be read, so the lab started fresh.' + (store.corruptText() ? ' A copy was kept; Settings can save it to a file.' : ''), { icon: '⚠', ms: 9000,
+          action: store.corruptText() ? { label: 'Save the unreadable copy', onClick: saveCorruptCopy } : null });
         if (!store.isPersistent()) ui.toast('This browser is blocking local storage. Progress will last until you close the page.', { icon: '⚠', ms: 6000 });
       };
       if (!withSound) { if (!state.settings.visual) { state.settings.visual = true; saveSoon(); } finish(); return; }

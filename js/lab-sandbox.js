@@ -43,6 +43,7 @@
       onToggle: function (row, step, on) { if (on && !transport.playing) audio.drum(row, { kit: sb.kit }); save(); },
       onAudition: function (row) { audio.drum(row, { kit: sb.kit }); }
     });
+    ctx.onCleanup(function () { grid.destroy(); });
     var playBtn = h('button', { type: 'button', class: 'btn btn-primary btn-play', 'data-action': 'play', onclick: togglePlay }, '▶ Play');
     var tempo = TL.labs.rhythm.tempoControl(sb.tempo, 60, 180, function (v) { transport.tempo = v; ctx.setBeatSpeed(60 / v); save(); });
     var seg = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Beat grid time signature' });
@@ -105,7 +106,7 @@
         if (id.kind === 'triad') {
           game.chordFound(id.name, id.quality);
           readName.textContent = id.name;
-          readSub.textContent = id.spelled.join(' - ') + ': ' + (id.quality === 'major' ? 'bright' : id.quality === 'minor' ? 'dark' : id.mood) + '.';
+          readSub.textContent = id.spelled.map(T.displayName).join(' - ') + ': ' + (id.quality === 'major' ? 'bright' : id.quality === 'minor' ? 'dark' : id.mood) + '.';
           setTimeout(function () { audio.playChord(sel, { arpeggio: true, spread: 0.06, instrument: sb.instrument }); }, 120);
         } else if (id.kind === 'interval') { readName.textContent = id.name; readSub.textContent = T.halfSteps(id.semitones) + ' apart.'; }
         else if (id.kind === 'note') { readName.textContent = T.keyLabel(id.pc) + T.octaveOf(id.midi); readSub.textContent = 'Add notes to build a chord.'; }
@@ -120,6 +121,7 @@
       ctx.guide.say(on ? 'Chord mode on: tapped keys stay lit. Stack three and I will name the chord.' : 'Chord mode off: keys play and let go.', 'happy');
     });
     var labels = TL.labs.chord.toggle('Key labels', state.settings.labels, function (on) { kb.setLabels(on); game.setSetting('labels', on); });
+    game.onSetting(function (k, v) { if (k === 'labels') { kb.setLabels(v); labels.set(v); } });
     // ---- Chord pads: the six chords of a key, one tap each
     var PAD_KEYS = { C: 0, G: 7, F: 5, D: 2 };
     var padsBox = h('div', { class: 'pads-box' });

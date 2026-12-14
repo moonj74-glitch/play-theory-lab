@@ -191,6 +191,7 @@
     var lastStatus = 'new';
     var activeReplacement = null;
     var previousKey = KEY + '.previous';
+    var corruptKey = KEY + '.corrupt';
 
     function readStored() {
       var text = backend.getItem(KEY);
@@ -219,6 +220,10 @@
       if (stored.text == null) { lastStatus = persistent ? 'new' : 'unavailable'; return defaultState(); }
       if (data && newerSchema(data.schema)) { lastStatus = 'future'; return defaultState(); }
       lastStatus = data && typeof data === 'object' && data.schema === SCHEMA ? 'loaded' : 'corrupt';
+      // Keep the unreadable text before the fresh save overwrites it, so it can still be recovered.
+      if (lastStatus === 'corrupt' && typeof stored.text === 'string' && stored.text.trim()) {
+        try { if (backend.getItem(corruptKey) !== stored.text) backend.setItem(corruptKey, stored.text); } catch (e) { /* storage full: nothing more we can keep */ }
+      }
       return sanitize(data);
     }
     function save(state) {
@@ -294,6 +299,8 @@
         } catch (e) { return null; }
       },
       dropKept: function () { try { if (writable(readStored().data)) backend.removeItem(previousKey); } catch (e) { /* ignore */ } },
+      /** The raw text of a save that could not be read, if one was kept. */
+      corruptText: function () { try { var t = backend.getItem(corruptKey); return t ? t : null; } catch (e) { return null; } },
       isPersistent: function () { return persistent; },
       status: function () { return lastStatus; }
     };

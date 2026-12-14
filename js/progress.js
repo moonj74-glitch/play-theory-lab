@@ -101,7 +101,7 @@
       test: function (s) { return C.LIST.some(function (c) { return starsFor(s, c.id) === 3; }); } },
     { id: 'stars-half', icon: '⭐', title: 'Star Collector', text: 'Earn ' + Math.ceil(MAX_STARS / 2) + ' stars.',
       test: function (s) { return totalStars(s) >= Math.ceil(MAX_STARS / 2); } },
-    { id: 'stars-max', icon: '🏆', title: 'Lab Director', text: 'Earn all ' + MAX_STARS + ' stars.',
+    { id: 'stars-max', icon: '🏆', title: 'Lab Legend', text: 'Earn all ' + MAX_STARS + ' stars.',
       test: function (s) { return totalStars(s) >= MAX_STARS; } },
     { id: 'mad-scientist', icon: '🧪', title: 'Mad Scientist', text: 'Play 100 notes in the Sandbox.',
       test: function (s) { return s.stats.sandboxNotes >= 100; } },
