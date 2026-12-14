@@ -14,6 +14,11 @@
   var store = S.createStore(safeLocalStorage());
   var state = store.load();
   var loadStatus = store.status();
+  // A brand-new player whose device asks for reduced motion starts with Reduce motion on.
+  // Only on the first run, so a player can still turn it off in Settings and keep that choice.
+  if ((loadStatus === 'new' || loadStatus === 'unavailable') && !state.settings.calm) {
+    try { if (root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches) state.settings.calm = true; } catch (e) { /* ignore */ }
+  }
   var audio = new TL.AudioEngine();
   audio.setVolume(state.settings.volume);
   var muted = false;
@@ -44,7 +49,11 @@
     clearTimeout(saveTimer); saveTimer = null;
     if (blockSave()) return;
     var stored = store.peek();
-    if (stored) S.mergeInto(state, stored);
+    if (stored) {
+      S.mergeInto(state, stored);
+      // Stars merged from another tab were already celebrated there; never toast their unlocks again.
+      rewardedStars = Math.max(rewardedStars, P.totalStars(state));
+    }
     if (!store.save(state) && !blockSave()) warnVolatile();
   }
   // If the browser stops accepting saves mid-session (storage full or blocked), say so once.
@@ -805,7 +814,9 @@
         h('p', {}, 'Mistakes never cost you anything. Wrong answers come with an explanation, and the Ear Lab even makes the next sound easier.'),
         h('p', {}, 'Stars raise your rank and unlock new instruments and drum kits for the Sandbox, where you can experiment freely.'),
         h('p', {}, 'Replays bring new targets and new sounds, so every run is different. The Daily Experiment gives you six fresh mixed puzzles every day.'),
-        h('p', {}, 'The Lab Notebook collects each lesson as you finish challenges, plus a glossary of key terms.')),
+        h('p', {}, 'The Lab Notebook collects each lesson as you finish challenges, plus a glossary of key terms.'),
+        (root.matchMedia && root.matchMedia('(hover: none)').matches) ? null
+          : h('p', {}, 'On a computer, the letter keys A to K play the piano, Tab and Enter work on every button, and Esc closes a window like this one.')),
       actions: [{ label: 'Got it', primary: true }]
     });
   }
@@ -814,8 +825,20 @@
   function showSplash() {
     var splash = doc.getElementById('splash');
     var unsupported = !audio.supported;
+    // The power-up screen is a modal dialog: keep Tab on its buttons until it closes (Esc does nothing).
+    var trapTab = function (e) {
+      if (e.key !== 'Tab' || splash.hidden || splash.classList.contains('gone')) return;
+      var f = splash.querySelectorAll('button:not([disabled])');
+      if (!f.length) return;
+      var first = f[0]; var last = f[f.length - 1];
+      if (!splash.contains(doc.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+      else if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    doc.addEventListener('keydown', trapTab, true);
     var start = function (withSound) {
       var finish = function () {
+        doc.removeEventListener('keydown', trapTab, true);
         splash.classList.add('gone');
         setTimeout(function () { splash.hidden = true; }, 450);
         route();
