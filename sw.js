@@ -1,6 +1,6 @@
 /* Theory Lab service worker: caches the app so it works offline after the first visit. */
 var SCOPE = self.registration.scope;
-var CACHE = 'theory-lab-1.2.1-51495160576c:' + SCOPE;
+var CACHE = 'theory-lab-1.2.2-cb4f4545eeb4:' + SCOPE;
 var FILES = [
   './', './index.html', './css/styles.css', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
   './js/theory.js', './js/challenges.js', './js/progress.js', './js/storage.js', './js/audio.js', './js/art.js', './js/widgets.js',
@@ -24,8 +24,17 @@ self.addEventListener('fetch', function (e) {
   e.respondWith(caches.open(CACHE).then(async function (cache) {
     var hit = await cache.match(e.request, { ignoreSearch: true });
     if (hit) return hit;
-    var response = await fetch(e.request);
-    if (response.ok) await cache.put(e.request, response.clone()).catch(function () {});
-    return response;
+    try {
+      var response = await fetch(e.request);
+      if (response.ok) await cache.put(e.request, response.clone()).catch(function () {});
+      return response;
+    } catch (err) {
+      // Offline and not cached: a page request falls back to the cached game page.
+      if (e.request.mode === 'navigate') {
+        var page = await cache.match('./index.html');
+        if (page) return page;
+      }
+      throw err;
+    }
   }));
 });
